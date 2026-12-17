@@ -44,8 +44,12 @@ export async function readTextFile(path) {
   return invoke('read_text_file', { path });
 }
 
-export async function writeTextFile(path, content) {
-  return invoke('write_text_file', { path, content });
+export async function writeTextFile(path, content, encoding = 'UTF-8') {
+  return invoke('write_text_file', { path, content, encoding });
+}
+
+export async function removeFile(path) {
+  return invoke('remove_file', { path });
 }
 
 export async function getFileMeta(path) {

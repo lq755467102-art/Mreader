@@ -119,9 +119,36 @@ export function getDirName(filePath) {
 
 export function joinPath(dir, name) {
   if (!dir) return name;
-  const sep = dir.includes('\\') ? '\\' : '/';
+  const driveOnly = /^[A-Za-z]:$/.test(dir);
+  const sep = driveOnly || dir.includes('\\') ? '\\' : '/';
   const cleanDir = dir.replace(/[\\/]+$/, '');
   return `${cleanDir}${sep}${name}`;
+}
+
+export function sameFilePath(left, right, windows = false) {
+  if (!left || !right) return false;
+  const norm = (value) => String(value).replace(/[\\/]+/g, windows ? '\\' : '/').replace(/[\\/]$/, '');
+  const a = norm(left);
+  const b = norm(right);
+  return windows ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+export function planSaveDestination({ path = '', name = '', saveAs = false, fallbackExt = '' } = {}) {
+  const requested = String(name || '').trim();
+  if (saveAs || !path) {
+    return { mode: 'choose', previous: path || '', requestedName: requested };
+  }
+  const currentName = getFileName(path);
+  if (requested && requested !== currentName) {
+    const ext = getExtension(requested) || getExtension(path) || fallbackExt;
+    const targetName = getExtension(requested) ? requested : `${requested}${ext}`;
+    return {
+      mode: 'rename',
+      previous: path,
+      target: joinPath(getDirName(path), targetName),
+    };
+  }
+  return { mode: 'overwrite', previous: path, target: path };
 }
 
 export function classifyFileKind(filePath) {

@@ -162,6 +162,56 @@ pub fn read_spreadsheet(path: &Path) -> Result<SpreadsheetPayload, String> {
     })
 }
 
+fn exact_number(raw: &str) -> Option<f64> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let unsigned = s.strip_prefix('-').unwrap_or(s);
+    if unsigned.is_empty() || unsigned.chars().any(|c| !(c.is_ascii_digit() || c == '.')) {
+        return None;
+    }
+    if unsigned.matches('.').count() > 1 {
+        return None;
+    }
+    let (int_part, frac_part) = match unsigned.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (unsigned, None),
+    };
+    if int_part.is_empty() || int_part.bytes().any(|b| !b.is_ascii_digit()) {
+        return None;
+    }
+    if int_part.len() > 1 && int_part.starts_with('0') {
+        return None;
+    }
+    if let Some(frac) = frac_part {
+        if frac.is_empty() || frac.bytes().any(|b| !b.is_ascii_digit()) {
+            return None;
+        }
+    }
+    let significant = int_part.trim_start_matches('0').len()
+        + frac_part.map(|f| f.trim_end_matches('0').len()).unwrap_or(0);
+    if significant > 15 {
+        return None;
+    }
+    let num = s.parse::<f64>().ok()?;
+    if !num.is_finite() {
+        return None;
+    }
+    let back = if let Some(frac) = frac_part {
+        format!("{:.*}", frac.len(), num)
+    } else if num.fract() == 0.0 {
+        format!("{}", num as i64)
+    } else {
+        return None;
+    };
+    if back == s {
+        Some(num)
+    } else {
+        None
+    }
+}
+
 fn sanitize_sheet_name(raw: &str, idx: usize) -> String {
     let cleaned: String = raw
         .chars()
@@ -221,18 +271,11 @@ pub fn write_xlsx(path: &Path, sheets: &[SheetData]) -> Result<(u64, u64), Strin
                     worksheet
                         .write_string_with_format(row_u32, col_u16, val, &header_format)
                         .map_err(|e| format!("写入表头失败: {}", e))?;
+                } else if let Some(num) = exact_number(val) {
+                    worksheet
+                        .write_number(row_u32, col_u16, num)
+                        .map_err(|e| format!("写入数值失败: {}", e))?;
                 } else {
-                    let trimmed = val.trim();
-                    if !trimmed.is_empty() && !trimmed.starts_with('0') || trimmed == "0" {
-                        if let Ok(num) = trimmed.parse::<f64>() {
-                            if num.is_finite() {
-                                worksheet
-                                    .write_number(row_u32, col_u16, num)
-                                    .map_err(|e| format!("写入数值失败: {}", e))?;
-                                continue;
-                            }
-                        }
-                    }
                     worksheet
                         .write_string(row_u32, col_u16, val)
                         .map_err(|e| format!("写入单元格失败: {}", e))?;
@@ -245,9 +288,15 @@ pub fn write_xlsx(path: &Path, sheets: &[SheetData]) -> Result<(u64, u64), Strin
         }
     }
 
-    workbook
-        .save(path)
-        .map_err(|e| format!("保存 Excel 文件失败: {}", e))?;
+    let tmp = crate::temp_sibling(path);
+    if let Err(err) = workbook.save(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("保存 Excel 文件失败: {}", err));
+    }
+    if let Err(err) = crate::replace_with_temp(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
 
     let meta = std::fs::metadata(path).map_err(|e| format!("读取已保存文件信息失败: {}", e))?;
     let size = meta.len();
@@ -275,8 +324,14 @@ mod tests {
                 name: "工作表一".to_string(),
                 rows: vec![
                     vec!["名称".to_string(), "数量".to_string(), "编码".to_string()],
-                    vec!["笔记本".to_string(), "42".to_string(), "007".to_string()],
-                    vec!["单价".to_string(), "19.5".to_string(), "A-1".to_string()],
+                    vec![
+                        "笔记本".to_string(),
+                        "42".to_string(),
+                        "007".to_string(),
+                        "110101199001011234".to_string(),
+                        "0.5".to_string(),
+                    ],
+                    vec!["单价".to_string(), "19.5".to_string(), "A-1".to_string(), "".to_string(), "".to_string()],
                 ],
                 total_rows: 3,
                 total_cols: 3,
@@ -297,9 +352,12 @@ mod tests {
         let loaded = read_spreadsheet(&file).expect("read_spreadsheet should succeed");
         assert_eq!(loaded.sheets.len(), 2);
         assert_eq!(loaded.sheets[0].name, "工作表一");
-        assert_eq!(loaded.sheets[0].rows[0], vec!["名称", "数量", "编码"]);
-        assert_eq!(loaded.sheets[0].rows[1], vec!["笔记本", "42", "007"]);
-        assert_eq!(loaded.sheets[0].rows[2], vec!["单价", "19.5", "A-1"]);
+        assert_eq!(loaded.sheets[0].rows[0], vec!["名称", "数量", "编码", "", ""]);
+        assert_eq!(
+            loaded.sheets[0].rows[1],
+            vec!["笔记本", "42", "007", "110101199001011234", "0.5"]
+        );
+        assert_eq!(loaded.sheets[0].rows[2][1], "19.5");
         assert_eq!(loaded.sheets[1].name, "汇总");
         assert_eq!(loaded.sheets[1].rows[1], vec!["完成"]);
 

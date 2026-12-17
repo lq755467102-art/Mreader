@@ -98,11 +98,13 @@ pub fn canonicalize_loose(path: &Path) -> PathBuf {
 #[cfg(windows)]
 fn strip_win_verbatim(p: PathBuf) -> PathBuf {
     let s = p.to_string_lossy();
-    if let Some(stripped) = s.strip_prefix(r"\\?\") {
-        PathBuf::from(stripped)
-    } else {
-        p
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{}", rest));
     }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    p
 }
 
 #[cfg(not(windows))]
@@ -309,10 +311,56 @@ pub fn read_text_file(path: String, state: State<'_, AppState>) -> Result<TextFi
     })
 }
 
+pub fn encode_text_bytes(content: &str, encoding_label: &str) -> Result<Vec<u8>, String> {
+    let label = encoding_label.trim();
+    let upper = label.to_ascii_uppercase().replace('_', "-").replace(' ', "-");
+    if label.is_empty() || upper == "UTF-8" || upper == "UTF8" {
+        return Ok(content.as_bytes().to_vec());
+    }
+    if upper == "UTF-8-BOM" || upper == "UTF8-BOM" {
+        let mut out = vec![0xEF, 0xBB, 0xBF];
+        out.extend_from_slice(content.as_bytes());
+        return Ok(out);
+    }
+
+    if upper.contains("UTF-16") {
+        let be = upper.contains("BE");
+        let mut out = Vec::with_capacity(2 + content.len() * 2);
+        out.extend_from_slice(if be { &[0xFE, 0xFF] } else { &[0xFF, 0xFE] });
+        for unit in content.encode_utf16() {
+            out.extend_from_slice(&if be {
+                unit.to_be_bytes()
+            } else {
+                unit.to_le_bytes()
+            });
+        }
+        return Ok(out);
+    }
+
+    let encoding = encoding_rs::Encoding::for_label(label.as_bytes())
+        .or_else(|| encoding_rs::Encoding::for_label(upper.as_bytes()))
+        .ok_or_else(|| {
+            format!(
+                "无法按原来的 {} 编码保存，已停止写入，避免把文件改成别的编码",
+                label
+            )
+        })?;
+
+    let (bytes, _, had_errors) = encoding.encode(content);
+    if had_errors {
+        return Err(format!(
+            "有字符无法用 {} 保存，已停止写入，避免写坏原文件",
+            encoding.name()
+        ));
+    }
+    Ok(bytes.into_owned())
+}
+
 #[tauri::command]
 pub fn write_text_file(
     path: String,
     content: String,
+    encoding: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<SaveFileResult, String> {
     let pb = canonicalize_loose(Path::new(&path));
@@ -326,7 +374,13 @@ pub fn write_text_file(
         }
     }
 
-    std::fs::write(&pb, content.as_bytes()).map_err(|e| format!("保存文件失败: {}", e))?;
+    let encoded = encode_text_bytes(&content, encoding.as_deref().unwrap_or("UTF-8"))?;
+    let tmp = crate::temp_sibling(&pb);
+    if let Err(e) = std::fs::write(&tmp, &encoded) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("保存文件失败: {}", e));
+    }
+    crate::replace_with_temp(&tmp, &pb)?;
     state.allow_file_and_parent(&pb);
 
     let meta = std::fs::metadata(&pb).map_err(|e| format!("读取已保存文件信息失败: {}", e))?;
@@ -346,6 +400,28 @@ pub fn write_text_file(
         size: meta.len(),
         mtime_ms,
     })
+}
+
+#[tauri::command]
+pub fn remove_file(path: String, state: State<'_, AppState>) -> Result<(), String> {
+    let pb = canonicalize_loose(Path::new(&path));
+    let allowed = state
+        .allowed_files
+        .lock()
+        .map(|files| files.contains(&pb))
+        .unwrap_or(false);
+    if !allowed {
+        return Err("没有权限删除这个文件".to_string());
+    }
+    if !pb.is_file() {
+        return Err("只能删除已经打开过的普通文件".to_string());
+    }
+    if let Ok(guard) = state.watcher.lock() {
+        if let Some(watcher) = guard.as_ref() {
+            watcher.suppress_path(&pb);
+        }
+    }
+    std::fs::remove_file(&pb).map_err(|e| format!("无法删除原文件: {}", e))
 }
 
 #[tauri::command]
@@ -775,8 +851,10 @@ pub fn open_with_default_app(path: String) -> Result<(), String> {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let quoted = pb.to_string_lossy().replace('"', "");
+        let command = format!("start \"\" \"{}\"", quoted);
         std::process::Command::new("cmd")
-            .args(["/C", "start", "", &pb.to_string_lossy()])
+            .args(["/C", &command])
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("无法调用系统默认程序打开: {}", e))?;
@@ -843,6 +921,30 @@ pub fn get_platform_info() -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encode_text_bytes_keeps_original_encoding() {
+        assert_eq!(encode_text_bytes("你好", "UTF-8").unwrap(), "你好".as_bytes());
+        let gbk = encode_text_bytes("中文", "GBK").unwrap();
+        assert_eq!(gbk, vec![0xD6, 0xD0, 0xCE, 0xC4]);
+        assert!(encode_text_bytes("😀", "GBK").unwrap_err().contains("停止写入"));
+        let utf16 = encode_text_bytes("A", "UTF-16 LE").unwrap();
+        assert_eq!(&utf16[..4], &[0xFF, 0xFE, b'A', 0x00]);
+        let bom = encode_text_bytes("a", "UTF-8 BOM").unwrap();
+        assert_eq!(bom, vec![0xEF, 0xBB, 0xBF, b'a']);
+    }
+
+    #[test]
+    fn strip_win_verbatim_keeps_unc_and_drive_paths() {
+        assert_eq!(
+            strip_win_verbatim(PathBuf::from(r"\\?\UNC\server\share\笔记.md")),
+            PathBuf::from(r"\\server\share\笔记.md")
+        );
+        assert_eq!(
+            strip_win_verbatim(PathBuf::from(r"\\?\C:\docs\a.md")),
+            PathBuf::from(r"C:\docs\a.md")
+        );
+    }
 
     #[test]
     fn parse_cli_args_handles_new_and_drive_root() {

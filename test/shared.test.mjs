@@ -5,6 +5,9 @@ import createDOMPurify from 'dompurify';
 import {
   classifyFileKind,
   getInitialViewMode,
+  joinPath,
+  planSaveDestination,
+  sameFilePath,
   shouldAutoEnterEditMode,
 } from '../src/shared/file-types.mjs';
 import { sanitizeSuggestedFilename, wrapSelection } from '../src/shared/editor-utils.mjs';
@@ -108,4 +111,29 @@ test('suggested filename keeps extension and strips illegal characters', () => {
   assert.equal(sanitizeSuggestedFilename('周报:一', '.md'), '周报_一.md');
   const wrapped = wrapSelection('你好', 0, 2, '**');
   assert.equal(wrapped.text, '**你好**');
+});
+
+test('renaming on save targets the new name and drive roots stay windows paths', () => {
+  assert.equal(joinPath('C:', '笔记.md'), 'C:\\笔记.md');
+  assert.equal(joinPath('C:\\docs', '笔记.md'), 'C:\\docs\\笔记.md');
+  assert.equal(sameFilePath('C:\\Docs\\A.md', 'c:/docs/a.md', true), true);
+  assert.equal(sameFilePath('/docs/A.md', '/docs/a.md', false), false);
+  const renamed = planSaveDestination({ path: 'C:\\docs\\旧.md', name: '新.md' });
+  assert.equal(renamed.mode, 'rename');
+  assert.equal(renamed.target, 'C:\\docs\\新.md');
+  assert.equal(renamed.previous, 'C:\\docs\\旧.md');
+  const same = planSaveDestination({ path: 'C:\\docs\\旧.md', name: '旧.md' });
+  assert.equal(same.mode, 'overwrite');
+  assert.equal(same.target, 'C:\\docs\\旧.md');
+  assert.equal(planSaveDestination({ path: 'C:\\docs\\旧.md', name: '新.md', saveAs: true }).mode, 'choose');
+});
+
+test('reloading a missing file keeps the open tab instead of wiping it', () => {
+  const app = fs.readFileSync(new URL('../src/frontend/app.js', import.meta.url), 'utf8');
+  const start = app.indexOf('async function reloadTab');
+  const end = app.indexOf('function applyEditorChange');
+  const body = app.slice(start, end);
+  assert.equal(body.includes('state.tabs = state.tabs.filter'), false);
+  assert.match(body, /磁盘上的文件已经不在了/);
+  assert.match(body, /getFileMeta/);
 });

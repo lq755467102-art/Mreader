@@ -3,8 +3,8 @@ import mermaid from 'mermaid';
 let initializedTheme = null;
 let renderCounter = 0;
 
-export async function renderMermaidBlocks(container, isDark) {
-  if (!container) return;
+export async function renderMermaidBlocks(container, isDark, stillCurrent = () => true) {
+  if (!container || !stillCurrent()) return;
   const blocks = container.querySelectorAll('.mr-mermaid');
   if (blocks.length === 0) return;
 
@@ -57,12 +57,15 @@ export async function renderMermaidBlocks(container, isDark) {
       source = el.querySelector('code')?.textContent || '';
     }
     if (!source.trim()) continue;
+    if (!stillCurrent() || !el.isConnected) return;
     try {
       renderCounter += 1;
       const id = `mreader-mermaid-${renderCounter}`;
       const { svg } = await mermaid.render(id, source);
+      if (!stillCurrent() || !el.isConnected) return;
       el.innerHTML = svg;
     } catch (err) {
+      if (!stillCurrent() || !el.isConnected) return;
       el.innerHTML = `<div class="mr-mermaid-error">Mermaid 图表语法解析失败：${String(err?.message || err)}<pre><code>${source
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')

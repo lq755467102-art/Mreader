@@ -7,9 +7,52 @@ mod win_integration;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use commands::LaunchAction;
 use commands::{canonicalize_loose, parse_cli_args, AppState};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::{Emitter, Manager};
 use watcher::FileWatcherManager;
+
+pub(crate) fn temp_sibling(path: &Path) -> PathBuf {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    parent.join(format!(".{}.{}.mreader-tmp", name, std::process::id()))
+}
+
+pub(crate) fn replace_with_temp(tmp: &Path, dest: &Path) -> Result<(), String> {
+    if !dest.exists() {
+        return std::fs::rename(tmp, dest).map_err(|e| format!("无法完成保存: {}", e));
+    }
+    let backup_name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let backup = dest
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!(".{}.mreader-bak", backup_name));
+    let _ = std::fs::remove_file(&backup);
+    std::fs::rename(dest, &backup).map_err(|e| {
+        let _ = std::fs::remove_file(tmp);
+        format!("原文件正在被占用，没有改动它: {}", e)
+    })?;
+    if let Err(e) = std::fs::rename(tmp, dest) {
+        let restored = std::fs::rename(&backup, dest);
+        let _ = std::fs::remove_file(tmp);
+        return Err(match restored {
+            Ok(()) => format!("保存没有完成，原来的文件还在: {}", e),
+            Err(restore_err) => format!(
+                "保存没有完成。原文件暂存在 {}，请手动改回。替换失败: {}；恢复失败: {}",
+                backup.display(),
+                e,
+                restore_err
+            ),
+        });
+    }
+    let _ = std::fs::remove_file(&backup);
+    Ok(())
+}
 
 fn guess_mime_type(path: &Path) -> &'static str {
     let ext = path
@@ -73,6 +116,9 @@ pub fn run() {
             let actions = parse_cli_args(&argv);
             if !actions.is_empty() {
                 if let Some(state) = app.try_state::<AppState>() {
+                    if let Ok(mut pending) = state.pending_actions.lock() {
+                        pending.extend(actions.iter().cloned());
+                    }
                     for act in &actions {
                         if let Some(ref p) = act.path {
                             let pb = Path::new(p);
@@ -156,6 +202,7 @@ pub fn run() {
             commands::get_startup_actions,
             commands::read_text_file,
             commands::write_text_file,
+            commands::remove_file,
             commands::get_file_meta,
             commands::read_binary_file,
             commands::read_spreadsheet_file,

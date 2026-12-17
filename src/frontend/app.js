@@ -10,6 +10,8 @@ import {
   getKindBadge,
   getLanguageForFile,
   joinPath,
+  planSaveDestination,
+  sameFilePath,
   shouldAutoEnterEditMode,
 } from '../shared/file-types.mjs';
 import {
@@ -555,7 +557,10 @@ function updateTitle(tab) {
 function activateTab(id) {
   if (!state.tabs.some((tab) => tab.id === id)) return;
   const current = activeTab();
-  if (current && current.kind === 'docx' && current.id !== id) commitDocx(current);
+  if (current && current.id !== id) {
+    if (current.kind === 'docx') commitDocx(current);
+    if (current.kind === 'table-text') commitTableSource(current);
+  }
   state.activeId = id;
   renderTabs();
   renderActive();
@@ -619,6 +624,7 @@ function localAssetUrl(src, filePath) {
 }
 
 async function renderMarkdownView(tab) {
+  const seq = (renderMarkdownView.seq = (renderMarkdownView.seq || 0) + 1);
   const panes = $('md-panes');
   const editorPane = $('editor-pane');
   const resizer = $('split-resizer');
@@ -666,8 +672,12 @@ async function renderMarkdownView(tab) {
   if (rendered.hasMermaid) {
     const isDark = resolvedTheme(state.settings.theme) === 'dark';
     const { renderMermaidBlocks } = await import('./lazy-mermaid.js');
-    await renderMermaidBlocks(body, isDark);
+    const stillCurrent = () => renderMarkdownView.seq === seq && activeTab() && activeTab().id === tab.id;
+    if (!stillCurrent()) return;
+    await renderMermaidBlocks(body, isDark, stillCurrent);
+    if (!stillCurrent()) return;
   }
+  if (renderMarkdownView.seq !== seq) return;
   applyFindMarks();
 }
 
@@ -1215,10 +1225,11 @@ async function renderDocxView(tab) {
   if (toolbar) toolbar.hidden = !editing;
   if (!body) return;
   if (!tab.docxHtml && tab.base64) {
+    const loadSeq = (tab.docxLoadSeq = (tab.docxLoadSeq || 0) + 1);
     body.innerHTML = '<p>正在转换 Word 文档…</p>';
     const { renderDocxBase64 } = await import('./lazy-docx.js');
     const result = await renderDocxBase64(tab.base64 || '');
-    if (activeTab() && activeTab().id !== tab.id) return;
+    if (tab.docxLoadSeq !== loadSeq || (tab.dirty && tab.docxHtml)) return;
     tab.docxHtml = result.html || '<p><br></p>';
     tab.headings = result.headings || [];
     if (result.warnings && result.warnings.length) toast('Word 已打开，复杂排版可能与 Office 不完全一致');
@@ -1254,7 +1265,8 @@ async function renderActive() {
   updateModeSwitcher(tab);
   updateStatus(tab);
   updateTitle(tab);
-  hideWarning();
+  if (tab && tab.externalWarning) showWarning(tab.externalWarning);
+  else hideWarning();
   if (!tab) {
     setWorkspace('welcome-view');
     renderToc([]);
@@ -1286,11 +1298,15 @@ async function renderActive() {
 }
 
 function hideWarning() {
+  const tab = activeTab();
+  if (tab) tab.externalWarning = '';
   const banner = $('file-warning-banner');
   if (banner) banner.hidden = true;
 }
 
-function showWarning(text) {
+function showWarning(text, tab = activeTab()) {
+  if (tab) tab.externalWarning = text;
+  if (!tab || tab.id !== state.activeId) return;
   const banner = $('file-warning-banner');
   const label = $('file-warning-text');
   if (label) label.textContent = text;
@@ -1337,7 +1353,6 @@ async function openTextPayload(payload, { forceEdit = false } = {}) {
     const parsed = parseDelimitedText(payload.content || '', getExtension(payload.path) === '.tsv' ? '\t' : null);
     tab.delimiter = parsed.delimiter;
     tab.sheets = [{ name: 'Sheet1', rows: parsed.rows }];
-    tab.truncated = parsed.rows.length >= 20000;
   }
   pushRecent(tab.path, tab.name);
   await renderActive();
@@ -1364,6 +1379,7 @@ async function openBinaryPath(filePath) {
       mtimeMs: payload.mtimeMs || 0,
       sheets: payload.sheets || [],
       truncated: (payload.sheets || []).some((sheet) => sheet.truncated),
+      imported: true,
       viewMode: 'table',
     });
     pushRecent(tab.path, tab.name);
@@ -1385,6 +1401,7 @@ async function openBinaryPath(filePath) {
       base64: isEmpty ? '' : payload.base64,
       docxHtml: isEmpty ? '<p><br></p>' : '',
       viewMode: getInitialViewMode({ kind, autoEdit }),
+      imported: true,
       assetUrl: '',
     });
     pushRecent(tab.path, tab.name);
@@ -1559,11 +1576,20 @@ async function writeTab(tab, targetPath) {
     content = serializeDelimitedRows(sheet ? sheet.rows : [], tab.delimiter || ',');
     tab.content = content;
   }
-  return bridge.writeTextFile(targetPath, content);
+  return bridge.writeTextFile(targetPath, content, tab.encoding || 'UTF-8');
 }
 
 async function saveTab(tab, { saveAs = false } = {}) {
-  if (!tab) return false;
+  if (!tab || tab._saving) return false;
+  tab._saving = true;
+  try {
+    return await saveTabNow(tab, { saveAs });
+  } finally {
+    tab._saving = false;
+  }
+}
+
+async function saveTabNow(tab, { saveAs = false } = {}) {
   commitTableSource(tab);
   if (tab.kind === 'docx') commitDocx(tab);
   if (!bridge.isDesktopApp()) {
@@ -1578,23 +1604,30 @@ async function saveTab(tab, { saveAs = false } = {}) {
     toast('已下载到浏览器默认位置');
     return true;
   }
-  let target = !saveAs && tab.path ? tab.path : '';
+  const fallbackExt = defaultExtFor(tab);
+  const cleanName = sanitizeSuggestedFilename(tab.name, getExtension(tab.name) || fallbackExt);
+  if (cleanName && cleanName !== tab.name) tab.name = cleanName;
+  const plan = planSaveDestination({
+    path: tab.path,
+    name: tab.name,
+    saveAs,
+    fallbackExt,
+  });
+  let target = plan.target || '';
+  const previous = tab.path || '';
   if (!target) {
     const dir = tab.dirPath || (state.folder && state.folder.rootPath) || '';
-    const cleanName = sanitizeSuggestedFilename(tab.name, getExtension(tab.name) || defaultExtFor(tab));
+    const suggested = sanitizeSuggestedFilename(tab.name, getExtension(tab.name) || fallbackExt);
     if (dir && !saveAs) {
-      const ext = getExtension(cleanName) || '.md';
-      const base = cleanName.slice(0, cleanName.length - ext.length);
+      const ext = getExtension(suggested) || '.md';
+      const base = suggested.slice(0, suggested.length - ext.length);
       target = await bridge.suggestNewFilePath(dir, base, ext);
     } else {
       target = await bridge.pickSaveFilePath({
-        defaultPath: joinPath(dir, cleanName),
+        defaultPath: joinPath(dir, suggested),
         title: '保存文档',
       });
     }
-  } else if (tab.name && getFileName(target) !== tab.name) {
-    const dir = getDirName(target);
-    target = joinPath(dir, sanitizeSuggestedFilename(tab.name, getExtension(tab.name) || getExtension(target) || defaultExtFor(tab)));
   }
   if (!target) return false;
   if (tab.kind === 'table-binary' && getExtension(target) !== '.xlsx') {
@@ -1603,6 +1636,36 @@ async function saveTab(tab, { saveAs = false } = {}) {
   if (tab.kind === 'docx' && getExtension(target) !== '.docx') {
     target = `${target.replace(/\.[^.]+$/, '')}.docx`;
   }
+  const windows = isWindows();
+  if (previous && sameFilePath(target, previous, windows)) target = previous;
+  const replacingSame = Boolean(previous) && sameFilePath(target, previous, windows);
+  if (!replacingSame) {
+    const meta = await bridge.getFileMeta(target);
+    if (meta && meta.isDir) {
+      toast('这个名字是文件夹，不能保存成文件');
+      return false;
+    }
+    if (meta && meta.exists && !saveAs) {
+      toast('这个名字已经有文件了，没有覆盖。请换一个名字，或用「另存为」');
+      return false;
+    }
+    if (meta && meta.exists && saveAs && !window.confirm(`「${getFileName(target)}」已经存在。要覆盖它吗？`)) {
+      return false;
+    }
+  }
+  if (tab.truncated && replacingSame) {
+    toast('这个表格只加载了一部分。直接保存会裁掉后面的内容，请用「另存为」');
+    return false;
+  }
+  if (tab.imported && replacingSame && !tab.rewriteConfirmed && (tab.kind === 'docx' || tab.kind === 'table-binary')) {
+    const message = tab.kind === 'docx'
+      ? '保存会按当前能编辑的内容重写这个 Word 文件，图片、页眉和复杂排版可能丢掉。要继续吗？'
+      : '保存会把表格写成普通单元格，公式和原来的格式不会保留。要继续吗？';
+    if (!window.confirm(message)) return false;
+    tab.rewriteConfirmed = true;
+  }
+  const extensionChanged = Boolean(previous) && getExtension(previous) !== getExtension(target);
+  const stampBeforeWrite = contentStamp(tab);
   const saved = await writeTab(tab, target);
   tab.path = saved.path || target;
   tab.dirPath = saved.dirPath || getDirName(tab.path);
@@ -1610,8 +1673,26 @@ async function saveTab(tab, { saveAs = false } = {}) {
   tab.size = saved.size || tab.size;
   tab.mtimeMs = saved.mtimeMs || Date.now();
   tab.isNew = false;
-  tab.dirty = false;
+  tab.dirty = contentStamp(tab) !== stampBeforeWrite;
   if (tab.kind === 'table-binary' || getExtension(tab.path) === '.xlsx') tab.kind = 'table-binary';
+  let notice = '已保存';
+  if (previous && !sameFilePath(previous, tab.path, windows) && getExtension(previous) === getExtension(tab.path)) {
+    const oldMeta = await bridge.getFileMeta(previous);
+    if (oldMeta && oldMeta.exists && !oldMeta.isDir) {
+      try {
+        await bridge.removeFile(previous);
+        notice = '已改名并保存';
+      } catch (err) {
+        notice = `新文件已保存，原来的文件还在：${errorText(err)}`;
+      }
+    } else {
+      notice = '已改名并保存';
+    }
+  } else if (extensionChanged) {
+    notice = `已保存为新文件，原来的 ${getFileName(previous)} 还在`;
+  } else if (tab.truncated && !replacingSame) {
+    notice = '已另存为已加载的部分，原文件没有改';
+  }
   pushRecent(tab.path, tab.name);
   await renderActive();
   await refreshWatches();
@@ -1621,7 +1702,7 @@ async function saveTab(tab, { saveAs = false } = {}) {
       renderFolder();
     }).catch(() => {});
   }
-  toast('已保存');
+  toast(notice);
   return true;
 }
 
@@ -1636,6 +1717,7 @@ function downloadText(filename, content) {
 }
 
 function askUnsaved(tab) {
+  if (state.unsavedResolver) return Promise.resolve('cancel');
   return new Promise((resolve) => {
     state.unsavedResolver = resolve;
     const text = $('unsaved-modal-text');
@@ -1676,26 +1758,73 @@ async function closeTab(id) {
   return true;
 }
 
+function contentStamp(tab) {
+  if (!tab) return '';
+  if (tab.kind === 'docx') return tab.docxHtml || '';
+  if (tab.kind === 'table-text' || tab.kind === 'table-binary') return JSON.stringify(tab.sheets || []);
+  return tab.content || '';
+}
+
 async function reloadTab(tab) {
   if (!tab || !tab.path || !bridge.isDesktopApp()) return;
-  const kind = tab.kind;
-  if (kind === 'table-binary' || kind === 'image' || kind === 'pdf' || kind === 'docx') {
-    const id = tab.id;
-    state.tabs = state.tabs.filter((item) => item.id !== id);
-    state.activeId = null;
-    await openPath(tab.path);
+  const dirtyAtStart = Boolean(tab.dirty);
+  const stamp = contentStamp(tab);
+  const meta = await bridge.getFileMeta(tab.path);
+  if (!meta || meta.exists === false || meta.isDir) {
+    if (tab.id === state.activeId) {
+      showWarning('磁盘上的文件已经不在了。当前内容还留着，可以另存为。');
+    }
     return;
   }
-  const payload = await bridge.readTextFile(tab.path);
-  tab.content = payload.content || '';
-  tab.encoding = payload.encoding;
-  tab.size = payload.size;
-  tab.mtimeMs = payload.mtimeMs;
-  tab.dirty = false;
-  if (kind === 'table-text') {
-    const parsed = parseDelimitedText(tab.content, tab.delimiter);
-    tab.sheets = [{ name: 'Sheet1', rows: parsed.rows }];
-    tab.delimiter = parsed.delimiter;
+  const kind = tab.kind;
+  if (tab.dirty && (!dirtyAtStart || contentStamp(tab) !== stamp)) {
+    showWarning('重新加载时你又改了内容，已保留你的修改。', tab);
+    return;
+  }
+  if (kind === 'table-binary') {
+    const payload = await bridge.readSpreadsheetFile(tab.path);
+    if (!state.tabs.includes(tab) || (tab.dirty && contentStamp(tab) !== stamp)) return;
+    tab.sheets = payload.sheets || [];
+    tab.truncated = (payload.sheets || []).some((sheet) => sheet.truncated);
+    tab.size = payload.size || 0;
+    tab.mtimeMs = payload.mtimeMs || 0;
+    tab.dirty = false;
+  } else if (kind === 'docx') {
+    const payload = await bridge.readBinaryFile(tab.path);
+    if (!state.tabs.includes(tab) || (tab.dirty && contentStamp(tab) !== stamp)) {
+      showWarning('重新加载时你又改了内容，已保留你的修改。', tab);
+      return;
+    }
+    tab.base64 = payload.base64 || '';
+    tab.docxHtml = '';
+    tab.headings = [];
+    tab.size = payload.size || 0;
+    tab.mtimeMs = payload.mtimeMs || 0;
+    tab.dirty = false;
+    const body = $('docx-body');
+    if (body) delete body.dataset.renderStamp;
+  } else if (kind === 'image' || kind === 'pdf') {
+    tab.assetUrl = `${bridge.buildAssetUrl(tab.path)}&reload=${Date.now()}`;
+    tab.size = meta.size || tab.size;
+    tab.mtimeMs = meta.mtimeMs || tab.mtimeMs;
+    tab.dirty = false;
+  } else {
+    const payload = await bridge.readTextFile(tab.path);
+    if (!state.tabs.includes(tab) || (tab.dirty && contentStamp(tab) !== stamp)) {
+      showWarning('重新加载时你又改了内容，已保留你的修改。', tab);
+      return;
+    }
+    tab.content = payload.content || '';
+    tab.encoding = payload.encoding;
+    tab.size = payload.size;
+    tab.mtimeMs = payload.mtimeMs;
+    tab.dirty = false;
+    if (kind === 'table-text') {
+      const parsed = parseDelimitedText(tab.content, tab.delimiter);
+      tab.sheets = [{ name: 'Sheet1', rows: parsed.rows }];
+      tab.delimiter = parsed.delimiter;
+      tab.truncated = false;
+    }
   }
   hideWarning();
   await renderActive();
@@ -2766,18 +2895,14 @@ async function onExternalChange(payload) {
   const tab = state.tabs.find((item) => item.path && item.path.toLowerCase() === String(path).toLowerCase());
   if (!tab) return;
   if (payload.kind === 'unlink') {
-    if (tab.id === state.activeId) {
-      showWarning('这个文件在磁盘上已被删除或移走。你可以保留当前内容，或重新加载。');
-    }
+    showWarning('这个文件在磁盘上已被删除或移走。你可以保留当前内容，或重新加载。', tab);
     return;
   }
   if (!tab.dirty && state.settings.autoReload) {
     await reloadTab(tab);
     return;
   }
-  if (tab.id === state.activeId) {
-    showWarning('文件在外部被修改了。正在编辑时不会自动覆盖你的内容。');
-  }
+  showWarning('文件在外部被修改了。正在编辑时不会自动覆盖你的内容。', tab);
 }
 
 async function boot() {
@@ -2796,7 +2921,7 @@ async function boot() {
     try {
       const win = getCurrentWindow();
       await win.onCloseRequested(async (event) => {
-        const dirty = state.tabs.filter((tab) => tab.dirty);
+        const dirty = state.tabs.filter((tab) => hasUnsavedWork(tab));
         if (!dirty.length) return;
         event.preventDefault();
         for (const tab of dirty) {

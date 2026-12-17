@@ -424,7 +424,11 @@ pub fn write_docx(path: &Path, doc: &DocxDocument) -> Result<(u64, u64), String>
         std::fs::create_dir_all(parent).map_err(|e| format!("无法创建父目录: {}", e))?;
     }
 
-    let file = std::fs::File::create(path).map_err(|e| format!("无法创建 Word 文件: {}", e))?;
+    let tmp = crate::temp_sibling(path);
+    let file = match std::fs::File::create(&tmp) {
+        Ok(file) => file,
+        Err(e) => return Err(format!("无法创建 Word 文件: {}", e)),
+    };
     let mut zip = ZipWriter::new(file);
     let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
@@ -445,8 +449,14 @@ pub fn write_docx(path: &Path, doc: &DocxDocument) -> Result<(u64, u64), String>
             .map_err(|e| format!("写入 Word 内容失败 ({}): {}", name, e))?;
     }
 
-    zip.finish()
-        .map_err(|e| format!("完成 Word 文件封装失败: {}", e))?;
+    if let Err(err) = zip.finish() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("完成 Word 文件封装失败: {}", err));
+    }
+    if let Err(err) = crate::replace_with_temp(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
 
     let meta = std::fs::metadata(path).map_err(|e| format!("读取已保存文件信息失败: {}", e))?;
     let mtime_ms = meta

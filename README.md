@@ -16,15 +16,11 @@ Markdown 打开就能看到排版，不是一堆 `#` 和 `*`。
 
 ---
 
-首页很干净，标题是「新建文档」。只放能新建的四种文档，点进去才进入对应的编辑界面。同一套代码也能在 Mac 上打包。这个仓库目前只有源码，没有附带安装包。
+首页很干净，标题是「新建文档」。只放能新建的四种文档，点进去才进入对应的编辑界面。同一套代码也能在 Mac 上打包。
 
 ## 下载
 
-1. 打开本仓库的 **Actions**
-2. 左侧选 **Build Mreader**，再点 **Run workflow**
-3. 跑完后，到那一次运行的页面下载打包结果
-
-Windows 安装包大约 4 MB，装到当前用户，不需要管理员。也可以不安装，直接运行免安装的 `Mreader.exe`。
+Windows 安装包在 [Releases](https://github.com/lq755467102-art/Mreader/releases/latest)。下载 `Mreader_1.0.0_x64-setup.exe`，装到当前用户，不需要管理员。也可以不安装，直接运行同页的 `Mreader.exe`。
 
 Mac 的 dmg 还没有附在仓库里。要在 Mac 上执行 `npm run build:mac`，或在 Actions 里手动运行 **Build Mreader**。
 
