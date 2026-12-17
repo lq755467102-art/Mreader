@@ -45,4 +45,4 @@ npm run dev
 
 ## Mac 打包
 
-在 Mac 上，或用仓库里的 GitHub Actions「Build Mreader」手动运行。本机命令是 `npm run build:mac`，产物为 dmg。
+在 Mac 上运行 `npm run build:mac`，产物为 dmg。也可以在 GitHub 仓库的 Actions 里手动运行「Build Mreader」，同时打出 Windows 和 Mac 版本。
