@@ -1,0 +1,40 @@
+{
+  "name": "mreader",
+  "productName": "Mreader",
+  "version": "1.0.0",
+  "description": "轻量化跨平台文档阅读与编辑器（Markdown / 文本代码 / 表格 / PDF / 图片 / Word）",
+  "author": "Mreader",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build:icon-source": "node scripts/generate-icon-source.mjs",
+    "build:icons": "npm run build:icon-source && tauri icon build/icon-source.png -o src-tauri/icons",
+    "build:frontend": "node scripts/build-frontend.mjs",
+    "test": "node --test test/*.test.mjs",
+    "tauri": "tauri",
+    "dev": "npm run build:frontend && tauri dev",
+    "build": "npm run build:frontend && tauri build",
+    "build:win": "node scripts/build-win.mjs",
+    "build:mac": "npm run build:frontend && tauri build --bundles dmg"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.6.0",
+    "@tauri-apps/plugin-opener": "^2.5.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "dompurify": "^3.2.4",
+    "esbuild": "^0.25.2",
+    "highlight.js": "^11.11.1",
+    "js-yaml": "^4.1.0",
+    "jsdom": "^26.1.0",
+    "katex": "^0.16.21",
+    "mammoth": "^1.13.1",
+    "markdown-it": "^14.1.0",
+    "markdown-it-footnote": "^4.0.0",
+    "markdown-it-mark": "^4.0.0",
+    "markdown-it-task-lists": "^2.1.1",
+    "mermaid": "^11.6.0"
+  }
+}

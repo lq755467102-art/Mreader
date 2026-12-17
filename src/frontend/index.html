@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-width="comfortable">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mreader</title>
+  <link rel="stylesheet" href="./katex.min.css" />
+  <link rel="stylesheet" href="./hljs-themes.css" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell is-home">
+    <!-- Top Window & Tab Bar -->
+    <header class="topbar" id="topbar">
+      <div class="topbar-left">
+        <span id="brand-home" class="brand-wordmark">Mreader</span>
+
+        <button id="btn-toggle-sidebar" type="button" class="nav-btn doc-chrome" title="显示或隐藏侧边栏 (Ctrl+\)" hidden>侧边栏</button>
+
+        <div id="new-menu-wrap" class="dropdown-wrap doc-chrome" hidden>
+          <button id="btn-new-menu" type="button" class="nav-btn" title="新建文档 (Ctrl+N)">新建</button>
+          <div id="new-dropdown" class="dropdown-menu left-align" hidden>
+            <button type="button" data-new="markdown">Markdown 文档 (.md)</button>
+            <button type="button" data-new="docx">Word 文档 (.docx)</button>
+            <button type="button" data-new="xlsx">电子表格 (.xlsx)</button>
+            <button type="button" data-new="csv">CSV 表格 (.csv)</button>
+            <button type="button" data-new="txt">纯文本文档 (.txt)</button>
+          </div>
+        </div>
+
+        <div id="open-menu-wrap" class="dropdown-wrap">
+          <button id="btn-open-menu" type="button" class="nav-btn" title="打开本地文件、文件夹或最近文档">打开</button>
+          <div id="open-dropdown" class="dropdown-menu left-align wide-menu" hidden>
+            <button type="button" data-open="file">打开文件... (Ctrl+O)</button>
+            <button type="button" data-open="folder">打开文件夹... (Ctrl+Shift+O)</button>
+            <div id="recent-menu-section" hidden>
+              <div class="dropdown-sep"></div>
+              <div class="dropdown-section-head">
+                <span>最近打开</span>
+                <button id="btn-clear-recent" type="button" class="dropdown-inline-btn">清空</button>
+              </div>
+              <div id="recent-menu-list" class="recent-menu-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabs-scroll" id="tabs-bar" role="tablist" aria-label="打开的文档"></div>
+
+      <div class="topbar-right">
+        <div id="appearance-menu-wrap" class="dropdown-wrap" hidden>
+          <button id="btn-appearance-menu" type="button" class="nav-btn" title="调整正文字号与阅读宽度">排版</button>
+          <div id="appearance-dropdown" class="dropdown-menu appearance-panel" hidden>
+            <div class="appearance-row">
+              <span class="appearance-label">字号</span>
+              <div class="appearance-controls">
+                <button id="btn-font-dec" type="button" class="mini-text-btn" title="缩小字号 (Ctrl+-)">缩小</button>
+                <button id="btn-font-reset" type="button" class="mini-text-btn readout" title="恢复默认字号 (Ctrl+0)">16px</button>
+                <button id="btn-font-inc" type="button" class="mini-text-btn" title="放大字号 (Ctrl+=)">放大</button>
+              </div>
+            </div>
+            <div class="appearance-row">
+              <span class="appearance-label">正文宽度</span>
+              <div class="appearance-controls" id="width-options">
+                <button type="button" class="mini-text-btn" data-width-opt="narrow">紧凑</button>
+                <button type="button" class="mini-text-btn" data-width-opt="comfortable">舒适</button>
+                <button type="button" class="mini-text-btn" data-width-opt="wide">宽屏</button>
+                <button type="button" class="mini-text-btn" data-width-opt="full">铺满</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <select id="select-theme" class="tool-select" title="界面主题" aria-label="界面主题">
+          <option value="system">跟随系统</option>
+          <option value="light">浅色</option>
+          <option value="dark">黑色</option>
+          <option value="sepia">护眼纸张</option>
+        </select>
+
+        <div class="dropdown-wrap">
+          <button id="btn-more-menu" type="button" class="nav-btn" title="更多操作与系统设置">更多</button>
+          <div id="more-dropdown" class="dropdown-menu" hidden>
+            <div id="more-doc-actions" hidden>
+              <button type="button" data-action="save-as">另存为... (Ctrl+Shift+S)</button>
+              <button type="button" data-action="export-html" id="menu-export-html">导出为独立 HTML...</button>
+              <button type="button" data-action="print-pdf">打印 / 导出 PDF...</button>
+              <div class="dropdown-sep"></div>
+              <button type="button" data-action="reveal-in-folder">在文件夹中显示</button>
+              <button type="button" data-action="open-default-app">用系统默认程序打开</button>
+              <div class="dropdown-sep"></div>
+            </div>
+            <button type="button" data-action="win-integration" id="menu-win-integration">Windows 右键菜单与默认打开器...</button>
+            <button type="button" data-action="show-shortcuts">快捷键一览</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Workspace Split: Sidebar + Main Stage -->
+    <div class="workspace" id="workspace">
+      <aside class="sidebar collapsed" id="sidebar">
+        <div class="sidebar-tabs">
+          <button type="button" id="stab-toc" class="sidebar-tab active" data-stab="toc">目录</button>
+          <button type="button" id="stab-files" class="sidebar-tab" data-stab="files">文件夹</button>
+        </div>
+
+        <div id="panel-toc" class="sidebar-panel">
+          <div id="toc-list" class="toc-list"></div>
+          <div id="toc-empty" class="sidebar-empty" hidden>当前文档暂无标题或工作表目录</div>
+        </div>
+
+        <div id="panel-files" class="sidebar-panel" hidden>
+          <div class="folder-header">
+            <span id="folder-name" class="folder-name" title="">未选择文件夹</span>
+            <div class="folder-actions">
+              <button id="btn-new-in-folder" type="button" class="mini-text-btn" title="在当前文件夹新建 Markdown 文档">新建</button>
+              <button id="btn-refresh-folder" type="button" class="mini-text-btn" title="刷新文件列表">刷新</button>
+              <button id="btn-choose-folder-side" type="button" class="mini-text-btn" title="切换文件夹">切换</button>
+            </div>
+          </div>
+          <div id="file-tree" class="file-tree"></div>
+          <div id="folder-empty" class="sidebar-empty" hidden>打开文件夹后，这里会列出同目录支持的工作文件</div>
+        </div>
+      </aside>
+
+      <div id="sidebar-resizer" class="sidebar-resizer" title="拖拽调整侧边栏宽度"></div>
+
+      <main class="reader-stage" id="reader-stage">
+        <!-- Floating Find Bar (text buttons) -->
+        <div id="find-bar" class="find-bar" hidden>
+          <input id="find-input" type="text" placeholder="在当前文档中查找..." autocomplete="off" />
+          <span id="find-count" class="find-count">0 / 0</span>
+          <button id="find-case" type="button" class="find-btn" title="切换区分大小写">区分大小写</button>
+          <button id="find-prev" type="button" class="find-btn" title="上一处 (Shift+Enter)">上一个</button>
+          <button id="find-next" type="button" class="find-btn" title="下一处 (Enter)">下一个</button>
+          <button id="find-close" type="button" class="find-btn" title="关闭查找 (Esc)">关闭</button>
+        </div>
+
+        <!-- External Change / Warning Banner -->
+        <div id="file-warning-banner" class="warning-banner" hidden>
+          <span id="file-warning-text"></span>
+          <div class="banner-actions">
+            <button id="btn-warning-reload" type="button" class="banner-btn primary">重新加载外部文件</button>
+            <button id="btn-warning-dismiss" type="button" class="banner-btn">保留当前内容</button>
+          </div>
+        </div>
+
+        <!-- 1. Minimal Start Screen: only creatable document type buttons -->
+        <section id="welcome-view" class="welcome-view">
+          <div class="welcome-minimal">
+            <h1 class="welcome-title">新建文档</h1>
+            <div class="create-grid">
+              <button type="button" class="create-type-btn" data-create="markdown">
+                <div class="create-type-head">
+                  <span class="create-type-name">Markdown 文档</span>
+                  <span class="create-type-ext">.md</span>
+                </div>
+                <span class="create-type-desc">排版阅读与实时分栏编辑</span>
+              </button>
+
+              <button type="button" class="create-type-btn" data-create="docx">
+                <div class="create-type-head">
+                  <span class="create-type-name">Word 文档</span>
+                  <span class="create-type-ext">.docx</span>
+                </div>
+                <span class="create-type-desc">富文本排版编辑并保存为 Word</span>
+              </button>
+
+              <button type="button" class="create-type-btn" data-create="xlsx">
+                <div class="create-type-head">
+                  <span class="create-type-name">电子表格</span>
+                  <span class="create-type-ext">.xlsx</span>
+                </div>
+                <span class="create-type-desc">表格编辑、筛选、排序与导出</span>
+              </button>
+
+              <button type="button" class="create-type-btn" data-create="txt">
+                <div class="create-type-head">
+                  <span class="create-type-name">纯文本文档</span>
+                  <span class="create-type-ext">.txt</span>
+                </div>
+                <span class="create-type-desc">轻量笔记、日志与代码编辑</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Markdown Read / Split / Edit Workspace -->
+        <section id="md-workspace" class="md-workspace" hidden>
+          <div class="doc-header-bar">
+            <div class="doc-header-left">
+              <input id="editor-filename-input" class="editor-filename-input" type="text" title="文件名（保存时使用）" />
+              <span id="md-filename-label" class="doc-filename-label" hidden></span>
+              <span id="editor-target-dir" class="editor-target-dir" title=""></span>
+              <button id="btn-md-save" type="button" class="save-action-btn" data-save-btn title="保存当前文档 (Ctrl+S)">保存</button>
+            </div>
+
+            <div class="doc-header-center">
+              <div class="mode-segment" data-mode-group="markdown">
+                <button type="button" class="mode-seg-btn" data-mode="read" title="清爽阅读模式 (Ctrl+1)">阅读</button>
+                <button type="button" class="mode-seg-btn" data-mode="split" title="左侧编辑 + 右侧实时预览 (Ctrl+2)">分栏</button>
+                <button type="button" class="mode-seg-btn" data-mode="edit" title="专注编辑模式 (Ctrl+3)">编辑</button>
+              </div>
+            </div>
+
+            <div class="doc-header-right">
+              <label class="sync-toggle" id="sync-scroll-wrap" title="编辑区与预览区同步滚动" hidden>
+                <input type="checkbox" id="chk-sync-scroll" checked />
+                <span>同步滚动</span>
+              </label>
+              <button type="button" class="tool-text-btn" data-open-find title="在当前文档中查找 (Ctrl+F)">查找</button>
+            </div>
+          </div>
+
+          <!-- Markdown Format Toolbar (text buttons, visible in split / edit mode) -->
+          <div id="editor-toolbar" class="format-toolbar" hidden>
+            <div class="editor-fmt-bar" id="editor-fmt-bar">
+              <button type="button" class="fmt-btn" data-fmt="h1">标题1</button>
+              <button type="button" class="fmt-btn" data-fmt="h2">标题2</button>
+              <button type="button" class="fmt-btn" data-fmt="h3">标题3</button>
+              <span class="fmt-sep"></span>
+              <button type="button" class="fmt-btn" data-fmt="bold" title="加粗 (Ctrl+B)">加粗</button>
+              <button type="button" class="fmt-btn" data-fmt="italic" title="斜体 (Ctrl+I)">斜体</button>
+              <button type="button" class="fmt-btn" data-fmt="strike">删除线</button>
+              <button type="button" class="fmt-btn" data-fmt="code">行内代码</button>
+              <span class="fmt-sep"></span>
+              <button type="button" class="fmt-btn" data-fmt="quote">引用</button>
+              <button type="button" class="fmt-btn" data-fmt="ul">无序列表</button>
+              <button type="button" class="fmt-btn" data-fmt="task">任务清单</button>
+              <button type="button" class="fmt-btn" data-fmt="codeblock">代码块</button>
+              <button type="button" class="fmt-btn" data-fmt="table">插入表格</button>
+              <button type="button" class="fmt-btn" data-fmt="link">插入链接</button>
+            </div>
+          </div>
+
+          <div id="md-panes" class="md-panes mode-read">
+            <div id="editor-pane" class="editor-pane" hidden>
+              <textarea
+                id="md-editor-textarea"
+                class="editor-textarea"
+                spellcheck="false"
+                placeholder="在这里直接书写 Markdown 内容...&#10;&#10;按 Ctrl+S 保存，点击上方「阅读 / 分栏 / 编辑」随时切换视图。"
+              ></textarea>
+            </div>
+
+            <div id="split-resizer" class="split-resizer" hidden title="拖拽调整编辑与预览比例"></div>
+
+            <div id="doc-scroll" class="doc-scroll">
+              <div id="doc-container" class="doc-container">
+                <div id="frontmatter-host" class="frontmatter-host" hidden></div>
+                <article id="markdown-body" class="markdown-body"></article>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Word (.docx) Rich Text Read & Edit Workspace -->
+        <section id="docx-workspace" class="docx-workspace" hidden>
+          <div class="doc-header-bar">
+            <div class="doc-header-left">
+              <input id="docx-filename-input" class="editor-filename-input" type="text" title="文件名（保存时使用）" />
+              <span id="docx-filename-label" class="doc-filename-label" hidden></span>
+              <span id="docx-target-dir" class="editor-target-dir" title=""></span>
+              <button id="btn-docx-save" type="button" class="save-action-btn" data-save-btn title="保存 Word 文档 (Ctrl+S)">保存</button>
+            </div>
+
+            <div class="doc-header-center">
+              <div class="mode-segment" data-mode-group="docx">
+                <button type="button" class="mode-seg-btn" data-mode="read" title="只读阅读模式 (Ctrl+1)">阅读</button>
+                <button type="button" class="mode-seg-btn" data-mode="edit" title="Word 编辑模式 (Ctrl+2)">编辑</button>
+              </div>
+            </div>
+
+            <div class="doc-header-right">
+              <button type="button" class="tool-text-btn" data-open-find title="在当前文档中查找 (Ctrl+F)">查找</button>
+              <button id="btn-docx-open-ext" type="button" class="tool-text-btn" title="用系统安装的 Office / WPS 打开">系统打开</button>
+            </div>
+          </div>
+
+          <!-- Word Rich Text Format Bar (text buttons, visible in edit mode) -->
+          <div id="docx-toolbar" class="format-toolbar" hidden>
+            <div class="editor-fmt-bar" id="docx-fmt-bar">
+              <button type="button" class="fmt-btn" data-docx-cmd="p">正文</button>
+              <button type="button" class="fmt-btn" data-docx-cmd="h1">标题1</button>
+              <button type="button" class="fmt-btn" data-docx-cmd="h2">标题2</button>
+              <button type="button" class="fmt-btn" data-docx-cmd="h3">标题3</button>
+              <span class="fmt-sep"></span>
+              <button type="button" class="fmt-btn" data-docx-cmd="bold" title="加粗 (Ctrl+B)">加粗</button>
+              <button type="button" class="fmt-btn" data-docx-cmd="italic" title="斜体 (Ctrl+I)">斜体</button>
+              <button type="button" class="fmt-btn" data-docx-cmd="underline" title="下划线 (Ctrl+U)">下划线</button>
+              <button type="button" class="fmt-btn" data-docx-cmd="strike">删除线</button>
+              <span class="fmt-sep"></span>
+              <button type="button" class="fmt-btn" data-docx-cmd="alignLeft">左对齐</button>
+              <button type="button" class="fmt-btn" data-docx-cmd="alignCenter">居中</button>
+              <button type="button" class="fmt-btn" data-docx-cmd="alignRight">右对齐</button>
+              <span class="fmt-sep"></span>
+              <button type="button" class="fmt-btn" data-docx-cmd="ul">无序列表</button>
+              <button type="button" class="fmt-btn" data-docx-cmd="ol">有序列表</button>
+              <button type="button" class="fmt-btn" data-docx-cmd="quote">引用</button>
+              <button type="button" class="fmt-btn" data-docx-cmd="table">插入表格</button>
+              <span class="fmt-sep"></span>
+              <button type="button" class="fmt-btn" data-docx-cmd="clear">清除格式</button>
+              <button type="button" class="fmt-btn" data-docx-cmd="undo">撤销</button>
+              <button type="button" class="fmt-btn" data-docx-cmd="redo">重做</button>
+            </div>
+          </div>
+
+          <div id="docx-scroll" class="doc-scroll docx-canvas">
+            <div class="doc-container docx-paper">
+              <article
+                id="docx-body"
+                class="markdown-body docx-editor-body"
+                data-placeholder="在此直接输入 Word 文档内容..."
+                spellcheck="false"
+              ></article>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Code / Plain Text Viewer & Editor -->
+        <section id="code-workspace" class="code-workspace" hidden>
+          <div class="doc-header-bar">
+            <div class="doc-header-left">
+              <span id="code-lang-pill" class="meta-pill">TEXT</span>
+              <input id="code-filename-input" class="editor-filename-input" type="text" title="文件名（保存时使用）" />
+              <span id="code-filename-label" class="doc-filename-label" hidden></span>
+              <span id="code-target-dir" class="editor-target-dir"></span>
+              <button id="btn-code-save" type="button" class="save-action-btn" data-save-btn title="保存当前文档 (Ctrl+S)">保存</button>
+            </div>
+
+            <div class="doc-header-center">
+              <div class="mode-segment" data-mode-group="code">
+                <button type="button" class="mode-seg-btn" data-mode="read" title="阅读视图 (Ctrl+1)">阅读</button>
+                <button type="button" class="mode-seg-btn" data-mode="edit" title="编辑视图 (Ctrl+2)">编辑</button>
+              </div>
+            </div>
+
+            <div class="doc-header-right">
+              <button id="btn-json-format" type="button" class="tool-text-btn" hidden>格式化 JSON</button>
+              <button id="btn-copy-code-all" type="button" class="tool-text-btn">复制全文</button>
+              <button type="button" class="tool-text-btn" data-open-find title="在当前文档中查找 (Ctrl+F)">查找</button>
+            </div>
+          </div>
+          <div id="code-read-pane" class="source-content"></div>
+          <textarea id="code-editor-textarea" class="editor-textarea code-only" spellcheck="false" hidden placeholder="在此输入文本或代码内容..."></textarea>
+        </section>
+
+        <!-- 5. Spreadsheet / CSV Table Workspace -->
+        <section id="table-workspace" class="table-workspace" hidden>
+          <div class="doc-header-bar">
+            <div class="doc-header-left">
+              <input id="table-filename-input" class="editor-filename-input" type="text" title="文件名（保存时使用）" />
+              <span id="table-filename-label" class="doc-filename-label" hidden></span>
+              <button id="btn-table-save" type="button" class="save-action-btn" data-save-btn title="保存当前表格 (Ctrl+S)">保存</button>
+              <input id="table-filter-input" class="table-filter-input" type="text" placeholder="筛选行关键字..." autocomplete="off" />
+              <label class="sync-toggle" title="将第一行固定为表头">
+                <input type="checkbox" id="chk-table-header" checked />
+                <span>首行为表头</span>
+              </label>
+              <span id="table-truncated-note" class="meta-pill warn" hidden>大表格已展示前 20,000 行</span>
+            </div>
+
+            <div class="doc-header-center">
+              <div id="table-mode-switcher" class="mode-segment" data-mode-group="table-text" hidden>
+                <button type="button" class="mode-seg-btn" data-mode="table">表格</button>
+                <button type="button" class="mode-seg-btn" data-mode="source">源码</button>
+              </div>
+            </div>
+
+            <div class="doc-header-right">
+              <button id="btn-tbl-add-row" type="button" class="tool-text-btn">添加行</button>
+              <button id="btn-tbl-add-col" type="button" class="tool-text-btn">添加列</button>
+              <button id="btn-tbl-del-row" type="button" class="tool-text-btn" disabled>删除行</button>
+              <button id="btn-tbl-copy-md" type="button" class="tool-text-btn" title="复制当前筛选表格为 Markdown 格式">复制为 MD</button>
+              <button id="btn-tbl-export-csv" type="button" class="tool-text-btn">导出 CSV</button>
+              <button id="btn-tbl-export-xlsx" type="button" class="tool-text-btn">另存 XLSX</button>
+            </div>
+          </div>
+
+          <div class="table-cell-bar">
+            <span class="cell-bar-label">单元格</span>
+            <span id="table-cell-ref" class="cell-ref-badge">-</span>
+            <input id="table-cell-input" class="table-cell-input" type="text" autocomplete="off" spellcheck="false" placeholder="单击选择单元格，双击直接修改，也可在此处编辑" />
+          </div>
+
+          <div id="table-grid-wrap" class="table-grid-wrap">
+            <table id="table-grid" class="data-table"></table>
+          </div>
+
+          <textarea id="table-source-textarea" class="editor-textarea code-only" spellcheck="false" hidden></textarea>
+
+          <div class="table-footer">
+            <div id="sheet-tabs" class="sheet-tabs"></div>
+            <div id="table-summary" class="table-summary"></div>
+          </div>
+        </section>
+
+        <!-- 6. Image Viewer -->
+        <section id="image-workspace" class="image-workspace" hidden>
+          <div class="doc-header-bar">
+            <div class="doc-header-left">
+              <span id="image-dim-info" class="meta-pill">图片</span>
+            </div>
+            <div class="doc-header-right">
+              <button id="btn-img-zoom-out" type="button" class="tool-text-btn">缩小</button>
+              <button id="btn-img-zoom-fit" type="button" class="tool-text-btn">适应窗口</button>
+              <button id="btn-img-zoom-100" type="button" class="tool-text-btn">原始比例</button>
+              <button id="btn-img-zoom-in" type="button" class="tool-text-btn">放大</button>
+              <button id="btn-img-rotate" type="button" class="tool-text-btn">旋转 90°</button>
+            </div>
+          </div>
+          <div id="image-stage" class="image-stage">
+            <img id="image-preview-el" alt="" />
+          </div>
+        </section>
+
+        <!-- 7. Native PDF Viewer -->
+        <section id="pdf-workspace" class="pdf-workspace" hidden>
+          <div class="doc-header-bar">
+            <div class="doc-header-left">
+              <span class="meta-pill">PDF 预览</span>
+              <span id="pdf-info-text" class="editor-target-dir"></span>
+            </div>
+            <div class="doc-header-right">
+              <button id="btn-pdf-open-ext" type="button" class="tool-text-btn">用系统程序打开</button>
+            </div>
+          </div>
+          <div class="pdf-frame-wrap">
+            <iframe id="pdf-iframe" class="pdf-iframe" title="PDF 预览"></iframe>
+          </div>
+        </section>
+
+        <!-- 8. External / Unsupported Format Card (e.g. PPTX) -->
+        <section id="external-workspace" class="external-workspace" hidden>
+          <div class="external-card">
+            <div id="external-badge" class="external-badge">FILE</div>
+            <h2 id="external-filename"></h2>
+            <p id="external-desc">为保持 Mreader 轻快启动，此类需要专门办公套件生态的文件暂不内置重型渲染，可直接调用系统默认程序打开。</p>
+            <div class="external-actions">
+              <button id="btn-ext-open-default" type="button" class="primary-btn">用系统默认程序打开</button>
+              <button id="btn-ext-reveal" type="button" class="secondary-btn">在文件夹中显示</button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Bottom Status Bar (hidden on minimal start screen) -->
+    <footer class="statusbar" id="statusbar" hidden>
+      <div class="status-left">
+        <button id="status-path" class="status-path-btn" title="点击在文件夹中定位" disabled>未打开文档</button>
+      </div>
+      <div class="status-right">
+        <span id="status-toast" class="status-pill accent" hidden></span>
+        <button id="status-autoreload" class="status-item clickable" title="文件在外部修改时自动刷新（编辑未保存时会自动保护）">自动刷新: 开</button>
+        <span id="status-encoding" class="status-item" hidden>UTF-8</span>
+        <span id="status-stats" class="status-item"></span>
+      </div>
+    </footer>
+
+    <!-- Floating Toast (works even on home screen when status bar is hidden) -->
+    <div id="global-toast" class="global-toast" hidden></div>
+
+    <!-- Drag-and-Drop Overlay -->
+    <div id="drop-overlay" class="drop-overlay" hidden>
+      <div class="drop-overlay-box">
+        <div class="drop-overlay-title">松开鼠标即可打开</div>
+        <div class="drop-overlay-sub">支持 Markdown、Word、表格、纯文本、代码、PDF、图片或文件夹</div>
+      </div>
+    </div>
+
+    <!-- Markdown Image Lightbox -->
+    <div id="lightbox" class="lightbox" hidden>
+      <div class="lightbox-toolbar">
+        <span id="lightbox-caption" class="lightbox-caption"></span>
+        <div class="lightbox-controls">
+          <button id="lb-zoom-out" type="button" class="lb-btn">缩小</button>
+          <button id="lb-zoom-reset" type="button" class="lb-btn">100%</button>
+          <button id="lb-zoom-in" type="button" class="lb-btn">放大</button>
+          <button id="lb-close" type="button" class="lb-btn">关闭</button>
+        </div>
+      </div>
+      <div class="lightbox-stage" id="lightbox-stage">
+        <img id="lightbox-img" alt="" />
+      </div>
+    </div>
+
+    <!-- Windows System Integration Modal -->
+    <div id="win-modal" class="modal-backdrop" hidden>
+      <div class="modal-card wide">
+        <div class="modal-head">
+          <h2>Windows 右键菜单与默认打开器</h2>
+          <button id="btn-close-win-modal" type="button" class="tool-text-btn">关闭</button>
+        </div>
+        <p class="modal-desc">
+          以下选项仅写入当前用户的 Windows 配置（无需管理员权限），保存后立刻生效，也可随时取消勾选一键清理。
+        </p>
+        <div class="check-options">
+          <label class="check-option">
+            <input type="checkbox" id="chk-win-dir-new" checked />
+            <div>
+              <strong>文件夹右键「用 Mreader 新建 Markdown 文档」</strong>
+              <span>在桌面或任意文件夹空白处右键点击，直接打开 Mreader 进入分栏编辑界面并定位到该目录。</span>
+            </div>
+          </label>
+          <label class="check-option">
+            <input type="checkbox" id="chk-win-shell-new" checked />
+            <div>
+              <strong>右键「新建」子菜单添加「Markdown 文档 (.md)」</strong>
+              <span>在资源管理器「新建」中创建空 .md 文件；双击空文件时 Mreader 会自动进入编辑模式。</span>
+            </div>
+          </label>
+          <label class="check-option">
+            <input type="checkbox" id="chk-win-file-open" checked />
+            <div>
+              <strong>文件右键「用 Mreader 打开」</strong>
+              <span>右键任意文档、日志、表格或配置文件即可用 Mreader 快速打开。</span>
+            </div>
+          </label>
+          <label class="check-option">
+            <input type="checkbox" id="chk-win-assoc-md" checked />
+            <div>
+              <strong>将 .md 文件关联到 Mreader</strong>
+              <span>为 .md 注册图标与打开方式；若 Windows 已有其他默认程序，也可点击下方按钮在系统设置中一键指定。</span>
+            </div>
+          </label>
+        </div>
+        <div id="win-exe-note" class="modal-footnote"></div>
+        <div class="modal-actions">
+          <button id="btn-open-win-default-apps" type="button" class="secondary-btn">打开 Windows 默认应用设置</button>
+          <button id="btn-apply-win-integration" type="button" class="primary-btn">保存并立即生效</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Unsaved Changes Confirm Modal -->
+    <div id="unsaved-modal" class="modal-backdrop" hidden>
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2>文档尚未保存</h2>
+          <button id="btn-unsaved-cancel" type="button" class="tool-text-btn">关闭</button>
+        </div>
+        <p id="unsaved-modal-text" class="modal-desc"></p>
+        <div class="modal-actions">
+          <button id="btn-unsaved-discard" type="button" class="danger-btn">放弃修改</button>
+          <button id="btn-unsaved-keep" type="button" class="secondary-btn">取消</button>
+          <button id="btn-unsaved-save" type="button" class="primary-btn">保存后关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Shortcuts Modal -->
+    <div id="shortcuts-modal" class="modal-backdrop" hidden>
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2>快捷键一览</h2>
+          <button id="btn-close-shortcuts" type="button" class="tool-text-btn">关闭</button>
+        </div>
+        <div id="shortcuts-list" class="shortcuts-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

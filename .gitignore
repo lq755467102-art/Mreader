@@ -1,0 +1,15 @@
+node_modules/
+dist/
+build/
+release/
+src-tauri/target/
+src-tauri/gen/
+.DS_Store
+Thumbs.db
+*.exe
+*.dll
+*.pdb
+.env
+.env.*
+*.pem
+*.key
